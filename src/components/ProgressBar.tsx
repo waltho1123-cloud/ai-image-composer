@@ -116,7 +116,7 @@ export default function ProgressBar({ jobId, onComplete, onError }: ProgressBarP
           retryTimer = setTimeout(() => connect(id), 2000 * retryCountRef.current);
         } else {
           setStatus('failed');
-          const msg = '連線中斷，請重新整理頁面後再試';
+          const msg = '連線中斷，任務可能還在進行，請重新整理頁面查看進度';
           setErrorMsg(msg);
           onError(msg);
         }
