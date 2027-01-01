@@ -31,6 +31,8 @@ export default function HomePage() {
   const [completedJobId, setCompletedJobId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // 送出任務或任務結束時加一，讓額度和歷史紀錄重新抓資料
+  const [refreshKey, setRefreshKey] = useState(0);
 
   // Check auth on mount
   useEffect(() => {
@@ -114,17 +116,20 @@ export default function HomePage() {
       setSubmitError(err instanceof Error ? err.message : '提交失敗');
     } finally {
       setSubmitting(false);
+      setRefreshKey((n) => n + 1);
     }
   }, [modelImage, topImage, bottomImage, prompt, outputSize, outputQuality, outputFormat]);
 
   const handleComplete = useCallback((completedId: string) => {
     setCompletedJobId(completedId);
     setJobId(null);
+    setRefreshKey((n) => n + 1);
   }, []);
 
   const handleError = useCallback((error: string) => {
     setSubmitError(error);
     setJobId(null);
+    setRefreshKey((n) => n + 1);
   }, []);
 
   const handleReset = useCallback(() => {
@@ -221,7 +226,7 @@ export default function HomePage() {
         {/* Quota display */}
         {user && (
           <div className="flex justify-end">
-            <QuotaDisplay />
+            <QuotaDisplay refreshKey={refreshKey} />
           </div>
         )}
 
@@ -425,7 +430,7 @@ export default function HomePage() {
 
         {/* History section */}
         <div className="mt-4">
-          <HistoryList onSelectJob={handleSelectJob} />
+          <HistoryList onSelectJob={handleSelectJob} refreshKey={refreshKey} />
         </div>
       </main>
     </div>

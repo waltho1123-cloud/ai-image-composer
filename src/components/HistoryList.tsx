@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 
 interface HistoryListProps {
   onSelectJob: (jobId: string) => void;
+  refreshKey: number; // 改變時立刻重新抓清單
 }
+
+const POLL_INTERVAL_MS = 5000;
 
 interface Job {
   id: string;
@@ -36,27 +39,43 @@ function formatTime(dateStr: string): string {
   });
 }
 
-export default function HistoryList({ onSelectJob }: HistoryListProps) {
-  const [jobs, setJobs] = useState<Job[]>([]);
+export default function HistoryList({ onSelectJob, refreshKey }: HistoryListProps) {
+  const [jobs, setJobs] = useState<Job[] | null>(null); // null 表示還沒成功載入過
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // fetch 寫在 effect 內，await 之後才 setState（effect 本體不會同步 setState）
+  // fetch 寫在 effect 內，await 之後才 setState（effect 本體不會同步 setState）。
+  // 清單裡還有未結束的任務，或這次抓取失敗（例如斷網）時，隔 5 秒再抓；全部結束就停止。
   useEffect(() => {
+    let ignore = false; // refreshKey 又變了或元件已卸載，舊回應就不採用
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
     async function fetchJobs() {
+      let fetchAgain = true;
       try {
         const res = await fetch('/api/v1/jobs', { credentials: 'include' });
+        if (res.status === 401) fetchAgain = false; // 登入已失效，再抓也沒用
         if (!res.ok) throw new Error('無法載入歷史紀錄');
         const data = await res.json();
-        setJobs(data.jobs || []);
+        if (ignore) return;
+        const nextJobs: Job[] = data.jobs || [];
+        fetchAgain = nextJobs.some((job) => job.status === 'QUEUED' || job.status === 'PROCESSING');
+        setJobs(nextJobs);
+        setError(null);
       } catch (err) {
+        if (ignore) return;
         setError(err instanceof Error ? err.message : '載入失敗');
-      } finally {
-        setLoading(false);
       }
+      setLoading(false);
+      if (fetchAgain) timer = setTimeout(fetchJobs, POLL_INTERVAL_MS);
     }
     fetchJobs();
-  }, []);
+
+    return () => {
+      ignore = true;
+      clearTimeout(timer);
+    };
+  }, [refreshKey]);
 
   if (loading) {
     return (
@@ -71,7 +90,8 @@ export default function HistoryList({ onSelectJob }: HistoryListProps) {
     );
   }
 
-  if (error) {
+  // 載入過之後，更新失敗就保留原本的內容
+  if (error && !jobs) {
     return (
       <div className="glass-card p-6">
         <h3 className="mb-4 text-sm font-medium text-[#e2e8f0]">歷史紀錄</h3>
@@ -80,7 +100,7 @@ export default function HistoryList({ onSelectJob }: HistoryListProps) {
     );
   }
 
-  if (jobs.length === 0) {
+  if (!jobs || jobs.length === 0) {
     return (
       <div className="glass-card p-6">
         <h3 className="mb-4 text-sm font-medium text-[#e2e8f0]">歷史紀錄</h3>
