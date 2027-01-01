@@ -41,13 +41,21 @@ export default function HomePage() {
         if (res.ok) {
           // Fetch user info from a lightweight endpoint, or decode from cookie
           // For now, we'll try the jobs endpoint to confirm auth
-          const jobsRes = await fetch('/api/v1/jobs?limit=1', {
+          const jobsRes = await fetch('/api/v1/jobs', {
             credentials: 'include',
           });
           if (jobsRes.ok) {
+            const data = await jobsRes.json().catch(() => ({}));
             // User is authenticated. We don't have a dedicated /me endpoint,
             // so we'll use a placeholder until one is available.
             setUser({ email: '使用者' });
+
+            // 重新整理、斷線或換裝置後，接回最近一個還沒結束的任務，避免使用者以為失敗而重送。
+            // 清單是新到舊排序；這段時間內使用者若已送出新任務，以新任務為準。
+            const activeJob = data.jobs?.find(
+              (job: { status: string }) => job.status === 'QUEUED' || job.status === 'PROCESSING',
+            );
+            if (activeJob) setJobId((current) => current ?? activeJob.id);
           }
         }
       } catch {
@@ -225,6 +233,13 @@ export default function HomePage() {
               <h2 className="mb-5 text-lg font-semibold text-[#e2e8f0]">
                 建立虛擬試穿任務
               </h2>
+
+              {/* 單欄版面的進度卡在表單下方，先說明表單為什麼不能用 */}
+              {jobId && (
+                <p className="-mt-3 mb-5 text-sm text-[#94a3b8] lg:hidden">
+                  任務進行中，進度在表單下方，結束後才能再送出新任務。
+                </p>
+              )}
 
               <div className="space-y-6">
                 <div className="grid gap-4 sm:grid-cols-3">
