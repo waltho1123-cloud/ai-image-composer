@@ -4,7 +4,6 @@ import { errorResponse } from '@/lib/errors';
 import type { ErrorCode } from '@/lib/errors';
 
 const POLL_INTERVAL_MS = 1500;
-const MAX_DURATION_MS = 5 * 60 * 1000; // 5 minutes (GD-02)
 
 // GET /api/v1/jobs/[id]/stream -- SSE progress stream
 export async function GET(
@@ -31,7 +30,6 @@ export async function GET(
   const stream = new ReadableStream({
     async start(controller) {
       const encoder = new TextEncoder();
-      const startTime = Date.now();
 
       function send(event: string, data: Record<string, unknown>) {
         const message = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -40,23 +38,13 @@ export async function GET(
 
       try {
         while (true) {
-          // Check max duration
-          if (Date.now() - startTime > MAX_DURATION_MS) {
-            send('error', {
-              status: 'TIMEOUT',
-              errorCode: 'ERR_WORKER_TIMEOUT',
-              errorMessage: '連線已逾時',
-            });
-            controller.close();
-            return;
-          }
-
           const job = await prisma.job.findUnique({
             where: { id },
             select: {
               status: true,
               errorCode: true,
               errorMessage: true,
+              expiresAt: true,
             },
           });
 
@@ -89,20 +77,27 @@ export async function GET(
             return;
           }
 
-          // Send current status (QUEUED or PROCESSING)
+          // 還在排隊或處理中。這裡不自己計時：排隊多久都不算失敗，處理逾時由 worker 標成 FAILED。
+          // 只有超過 expiresAt 才放棄等待，因為之後就算做完，/result 也只會回 ERR_GONE。
+          if (new Date() > job.expiresAt) {
+            send('error', {
+              status: 'FAILED',
+              errorCode: 'ERR_GONE',
+              errorMessage: '等候過久，任務已過期，請重新生成',
+            });
+            controller.close();
+            return;
+          }
+
           send('status', { status: job.status });
 
           // Wait before next poll
           await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
         }
       } catch (error) {
+        // 查詢失敗不代表任務失敗，只關閉連線、不送 error 事件，讓前端自己重連
         console.error('[SSE stream] Error:', error);
         try {
-          send('error', {
-            status: 'FAILED',
-            errorCode: 'ERR_INTERNAL',
-            errorMessage: '串流發生錯誤',
-          });
           controller.close();
         } catch {
           // Controller may already be closed
