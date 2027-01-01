@@ -29,7 +29,7 @@ model Job {
   bottomImageBase64  String    @db.Text
   bottomImageMime    String
   modelProvider      String    @default("openai")
-  modelName     String    @default("gpt-image-2")
+  modelName     String    @default("gpt-image-2.6-sunburst")
   outputSize    String    @default("auto")
   outputQuality String    @default("auto")
   outputFormat  String    @default("png")
