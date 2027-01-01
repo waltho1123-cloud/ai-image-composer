@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
 import { errorResponse } from '@/lib/errors';
+import { quotaDate } from '@/lib/quota';
 import type { ErrorCode } from '@/lib/errors';
 
 const DAILY_LIMIT = 20;
@@ -13,14 +14,11 @@ export async function GET() {
       return errorResponse('ERR_UNAUTHORIZED' as ErrorCode);
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
     const quotaLog = await prisma.quotaLog.findUnique({
       where: {
         userId_date: {
           userId: session.userId,
-          date: today,
+          date: quotaDate(new Date()),
         },
       },
     });

@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { failJobs } from '@/services/fail-jobs';
 
 const CLEANUP_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_BATCH_SIZE = 1000; // GD-07
@@ -57,21 +58,13 @@ async function timeoutStaleJobs(): Promise<void> {
   try {
     const cutoff = new Date(Date.now() - TIMEOUT_MS);
 
-    const result = await prisma.job.updateMany({
-      where: {
-        status: 'PROCESSING',
-        startedAt: { lt: cutoff },
-      },
-      data: {
-        status: 'FAILED',
-        errorCode: 'ERR_WORKER_TIMEOUT',
-        errorMessage: '處理逾時',
-        completedAt: new Date(),
-      },
-    });
+    const count = await failJobs(
+      { status: 'PROCESSING', startedAt: { lt: cutoff } },
+      { errorCode: 'ERR_WORKER_TIMEOUT', errorMessage: '處理逾時' },
+    );
 
-    if (result.count > 0) {
-      console.log(`[Cleanup] Timed out ${result.count} stale PROCESSING jobs`);
+    if (count > 0) {
+      console.log(`[Cleanup] Timed out ${count} stale PROCESSING jobs`);
     }
   } catch (error) {
     console.error('[Cleanup] Error timing out stale jobs:', error);

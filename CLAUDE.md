@@ -29,7 +29,7 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 
 **任務流程**（資料庫就是佇列，沒有另外的 queue 服務）：
 
-1. `POST /api/v1/jobs` 驗證輸入與每日額度，把三張圖轉成 base64 直接存進 `Job`，狀態 `QUEUED`，同一個 transaction 內把 `QuotaLog` 加一。任務失敗不退額度。
+1. `POST /api/v1/jobs` 驗證輸入與每日額度，把三張圖轉成 base64 直接存進 `Job`，狀態 `QUEUED`，同一個 transaction 內把 `QuotaLog` 加一。任務失敗會退回這一次，只有內容被擋（`ERR_GEMINI_BLOCKED`）不退；所以標成 `FAILED` 一律用 `services/fail-jobs.ts` 的 `failJobs()`，不要直接更新 `status`。
 2. `src/instrumentation.ts` 在 Next.js server 啟動時，於同一個 process 內啟動 `services/worker.ts` 和 `services/cleanup.ts`，沒有獨立的 worker process。
 3. worker 每 2 秒用 `FOR UPDATE SKIP LOCKED` 領最多 3 個任務並行處理，整批做完才領下一批，所以一個慢任務會擋住後面的。離 `expiresAt` 不到 5 分鐘的任務不領，直接標成 `FAILED`（`ERR_GONE`），因為來不及做完就看不到結果，只會白花付費呼叫；改領取條件時 `claimJob()` 和 `expireQueuedJobs()` 要一起改。
 4. 前端 `ProgressBar` 用 SSE 連 `/jobs/[id]/stream`（伺服器端每 1.5 秒查一次資料庫），完成後 `ResultViewer` 再向 `/jobs/[id]/result` 取 base64。串流不自己計時：排隊太久和處理逾時都等 worker 標成 `FAILED`，只有超過 `expiresAt` 才自己放棄等待。首頁載入時會從 `/jobs` 清單接回最近一個 `QUEUED`／`PROCESSING` 的任務。額度和歷史紀錄靠 `page.tsx` 的 `refreshKey` 在送出和結束時重抓；歷史紀錄裡還有未結束的任務時，另外每 5 秒重抓一次。
@@ -48,7 +48,7 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 ## 改動時要一起改的地方
 
 - **輸出選項（尺寸／品質／格式）**：`providers/types.ts`、`api/v1/jobs/route.ts` 的 `ALLOWED_*`（不在清單內會靜默退回預設值）、`worker.ts` 的型別轉換、`page.tsx` 的 state 與選單。
-- **每日額度 20 次**：`api/v1/jobs/route.ts` 的 `DAILY_QUOTA` 和 `api/v1/quota/route.ts` 的 `DAILY_LIMIT`。日期以 server process 的時區切換。
+- **每日額度 20 次**：`api/v1/jobs/route.ts` 的 `DAILY_QUOTA` 和 `api/v1/quota/route.ts` 的 `DAILY_LIMIT`。日期以 server process 的時區切換，一律用 `lib/quota.ts` 的 `quotaDate()` 計算；扣和退的日期算法不同就會退錯天。
 - **5 分鐘逾時**：`worker.ts`、`cleanup.ts`（從開始處理時起算）、`providers/kie.ts`（從開始輪詢時起算）各有一份。worker 用 `signal` 把整個任務（含重試）的期限傳給 provider，只有 openai 會遵守；kie 和 gemini 忽略它，換用前要補上。寫入最終狀態（`finishJob()` 和兩份 `timeoutStaleJobs()`）一律帶 `status: 'PROCESSING'` 條件，逾時後才到的結果會被丟棄；不要改成不帶條件的 `job.update`。
 - **上傳限制（單張 10MB、指令 1000 字）**：`src/lib/validation.ts` 和前端的 `ImageUpload`、`PromptInput`、`page.tsx`。
 
