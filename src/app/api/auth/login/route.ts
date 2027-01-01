@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
 
     // PostgreSQL 的文字不能含 NUL，查詢一定會出錯
     if (email.includes('\0')) {
-      return errorResponse('ERR_UNAUTHORIZED' as ErrorCode);
+      return errorResponse('ERR_INVALID_CREDENTIALS');
     }
 
     const attempt = beginLoginAttempt(email, request.headers);
@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (!user || !match) {
-      return errorResponse('ERR_UNAUTHORIZED' as ErrorCode);
+      return errorResponse('ERR_INVALID_CREDENTIALS');
     }
     attempt.succeed();
 
