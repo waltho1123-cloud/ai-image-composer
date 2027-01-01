@@ -31,8 +31,8 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 
 1. `POST /api/v1/jobs` 驗證輸入與每日額度，把三張圖轉成 base64 直接存進 `Job`，狀態 `QUEUED`，同一個 transaction 內把 `QuotaLog` 加一。任務失敗不退額度。
 2. `src/instrumentation.ts` 在 Next.js server 啟動時，於同一個 process 內啟動 `services/worker.ts` 和 `services/cleanup.ts`，沒有獨立的 worker process。
-3. worker 每 2 秒用 `FOR UPDATE SKIP LOCKED` 領最多 3 個任務並行處理，整批做完才領下一批，所以一個慢任務會擋住後面的。
-4. 前端 `ProgressBar` 用 SSE 連 `/jobs/[id]/stream`（伺服器端每 1.5 秒查一次資料庫），完成後 `ResultViewer` 再向 `/jobs/[id]/result` 取 base64。串流不自己計時：排隊再久都不算失敗，處理逾時等 worker 標成 `FAILED`，只有超過 `expiresAt` 才放棄等待。首頁載入時會從 `/jobs` 清單接回最近一個 `QUEUED`／`PROCESSING` 的任務。
+3. worker 每 2 秒用 `FOR UPDATE SKIP LOCKED` 領最多 3 個任務並行處理，整批做完才領下一批，所以一個慢任務會擋住後面的。離 `expiresAt` 不到 5 分鐘的任務不領，直接標成 `FAILED`（`ERR_GONE`），因為來不及做完就看不到結果，只會白花付費呼叫；改領取條件時 `claimJob()` 和 `expireQueuedJobs()` 要一起改。
+4. 前端 `ProgressBar` 用 SSE 連 `/jobs/[id]/stream`（伺服器端每 1.5 秒查一次資料庫），完成後 `ResultViewer` 再向 `/jobs/[id]/result` 取 base64。串流不自己計時：排隊太久和處理逾時都等 worker 標成 `FAILED`，只有超過 `expiresAt` 才自己放棄等待。首頁載入時會從 `/jobs` 清單接回最近一個 `QUEUED`／`PROCESSING` 的任務。
 5. `expiresAt` 是建立後 1 小時。cleanup 每 10 分鐘清空過期任務的輸入與輸出 base64，但保留該列；歷史紀錄列出 7 天，因此已完成的任務仍可能回 `ERR_GONE`（410）。
 
 `npm run dev` 也會領任務並呼叫真的付費 API，不要把本機的 `DATABASE_URL` 指向正式資料庫。
