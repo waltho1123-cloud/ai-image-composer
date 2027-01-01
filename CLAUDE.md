@@ -55,4 +55,6 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 - 查 `Job` 清單或詳情時一定要用 `select` 排除 `*Base64` 欄位，單列可達數十 MB。
 - raw SQL 寫時間要用 `NOW() AT TIME ZONE 'UTC'`，不能直接用 `NOW()`：欄位是不帶時區的 timestamp，Prisma 以 UTC 讀寫，資料庫時區不是 UTC 時（本機是 Asia/Taipei）會差好幾個小時。
 - `eslint-plugin-react-hooks` 7.1 禁止在 effect 本體同步 `setState`。現有元件的做法是在 render 階段比對前一個 prop 再重設 state，fetch 則在 effect 內 `await` 之後才 `setState`。
-- 部署用 `Dockerfile`＋`start.sh`（Zeabur）。`start.sh` 先跑 `prisma migrate deploy`，失敗時只印 `Migration skipped` 就繼續啟動，部署後要看 log 確認 migration 有套用。
+- 部署在 Vultr＋Coolify（2026-10 起，已不用 Zeabur）：`main` 有更新就自動用 `Dockerfile` 建置並上線，所以合併 PR 等於部署。Coolify 不會在 GitHub 留部署紀錄，不要用 GitHub deployments 判斷線上版本。
+- `start.sh` 先跑 `prisma migrate deploy`，失敗時只印 `Migration skipped` 就繼續啟動；有新 migration 時，部署後要在 Coolify 的 Logs 確認有套用。
+- 這是公開 repo，文件、commit 和 PR 都不寫內部網域。
