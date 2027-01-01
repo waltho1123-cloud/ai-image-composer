@@ -37,7 +37,7 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 
 `npm run dev` 也會領任務並呼叫真的付費 API，不要把本機的 `DATABASE_URL` 指向正式資料庫。
 
-**Provider**：`services/providers/` 有 openai、kie、gemini 三個 `ImageProvider` 實作，但 `worker.ts` 寫死使用 `OpenAIProvider`。`Job.modelProvider`／`modelName` 只是 schema 預設值，不影響實際呼叫；換 provider 要改 `worker.ts`，並用 migration 同步這兩個預設值。kie 和 gemini 會忽略尺寸、品質、格式選項。
+**Provider**：`services/providers/` 有 openai、kie、gemini 三個 `ImageProvider` 實作，但 `worker.ts` 寫死使用 `OpenAIProvider`。`Job.modelProvider`／`modelName` 只是 schema 預設值，不影響實際呼叫；換 provider 要改 `worker.ts`、換模型要改該 provider 的 `MODEL`，兩者都要用 migration 同步這兩個預設值。kie 和 gemini 會忽略尺寸、品質、格式選項。
 
 **驗證**：沒有 middleware／proxy。每支 API route 自己呼叫 `getSession()`（HMAC 簽章 cookie，`src/lib/auth.ts`），新增 route 要記得加。查別人的任務回 `ERR_NOT_FOUND`，不回 403。沒有 `/me` 端點，首頁靠 `/quota` 和 `/jobs` 是否都成功來判斷登入狀態。
 

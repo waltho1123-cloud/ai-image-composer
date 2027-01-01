@@ -2,7 +2,8 @@ import { AppError } from '@/lib/errors';
 import type { GenerateInput, GenerateOutput, ImageInput, ImageProvider } from './types';
 
 const API_URL = 'https://api.openai.com/v1/images/edits';
-const MODEL = 'gpt-image-2';
+// 2.6 有兩種：sunburst 重細節、flare 重速度。試穿要保留臉和衣服花紋，所以用 sunburst。
+const MODEL = 'gpt-image-2.6-sunburst';
 const MAX_RETRIES = 2;
 const BASE_DELAY_MS = 1000;
 
@@ -67,6 +68,7 @@ export class OpenAIProvider implements ImageProvider {
       if (input.signal.aborted) throw new AppError('ERR_WORKER_TIMEOUT');
 
       try {
+        // 維持 multipart：改用 JSON 時，OpenAI 可能預設保存這次編輯（含人像）30 天，要另外帶 store: false。
         const form = new FormData();
         form.append('model', MODEL);
         form.append('prompt', buildPrompt(input.prompt));
