@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { OpenAIProvider } from '@/services/providers/openai';
-import type { Job } from '@/generated/prisma/client';
+import type { Job, Prisma } from '@/generated/prisma/client';
 
 const POLL_INTERVAL_MS = 2000;
 const CONCURRENCY = 3; // Phase 1 parallelism
@@ -35,10 +35,28 @@ async function claimJob(): Promise<Job | null> {
 }
 
 /**
+ * 寫入任務的最終結果，只在任務還是 PROCESSING 時生效。
+ * 已經被標成逾時的任務不能被晚到的結果改回 COMPLETED，也不能蓋掉逾時的錯誤原因。
+ */
+async function finishJob(
+  id: string,
+  data: Prisma.JobUpdateManyMutationInput,
+): Promise<void> {
+  const { count } = await prisma.job.updateMany({
+    where: { id, status: 'PROCESSING' },
+    data: { ...data, completedAt: new Date() },
+  });
+  if (count === 0) {
+    console.warn(`[Worker] Job ${id} is no longer PROCESSING, late result discarded`);
+  }
+}
+
+/**
  * Process a single job: call the AI provider, update the result.
  */
 async function processJob(job: Job): Promise<void> {
   const startMs = Date.now();
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
 
   try {
     const result = await provider.generate({
@@ -49,34 +67,27 @@ async function processJob(job: Job): Promise<void> {
       size: job.outputSize as 'auto' | '2048x2048' | '2048x1152' | '3840x2160' | '2160x3840',
       quality: job.outputQuality as 'auto' | 'low' | 'medium' | 'high',
       format: job.outputFormat as 'png' | 'jpeg' | 'webp',
+      signal,
     });
 
     // Check output size (GD-05)
     const outputSizeBytes = Buffer.byteLength(result.base64, 'base64');
     if (outputSizeBytes > MAX_OUTPUT_SIZE) {
-      await prisma.job.update({
-        where: { id: job.id },
-        data: {
-          status: 'FAILED',
-          errorCode: 'ERR_OUTPUT_TOO_LARGE',
-          errorMessage: '輸出圖片過大',
-          completedAt: new Date(),
-          durationMs: Date.now() - startMs,
-        },
+      await finishJob(job.id, {
+        status: 'FAILED',
+        errorCode: 'ERR_OUTPUT_TOO_LARGE',
+        errorMessage: '輸出圖片過大',
+        durationMs: Date.now() - startMs,
       });
       return;
     }
 
-    await prisma.job.update({
-      where: { id: job.id },
-      data: {
-        status: 'COMPLETED',
-        outputBase64: result.base64,
-        outputMime: result.mime,
-        tokensUsed: result.tokens,
-        durationMs: Date.now() - startMs,
-        completedAt: new Date(),
-      },
+    await finishJob(job.id, {
+      status: 'COMPLETED',
+      outputBase64: result.base64,
+      outputMime: result.mime,
+      tokensUsed: result.tokens,
+      durationMs: Date.now() - startMs,
     });
   } catch (error) {
     const errorCode =
@@ -88,15 +99,11 @@ async function processJob(job: Job): Promise<void> {
 
     console.error(`[Worker] Job ${job.id} failed:`, errorMessage);
 
-    await prisma.job.update({
-      where: { id: job.id },
-      data: {
-        status: 'FAILED',
-        errorCode,
-        errorMessage,
-        completedAt: new Date(),
-        durationMs: Date.now() - startMs,
-      },
+    await finishJob(job.id, {
+      status: 'FAILED',
+      errorCode,
+      errorMessage,
+      durationMs: Date.now() - startMs,
     });
   }
 }

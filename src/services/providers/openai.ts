@@ -5,7 +5,6 @@ const API_URL = 'https://api.openai.com/v1/images/edits';
 const MODEL = 'gpt-image-2';
 const MAX_RETRIES = 2;
 const BASE_DELAY_MS = 1000;
-const TIMEOUT_MS = 5 * 60 * 1000;
 
 function getApiKey(): string {
   const k = process.env.OPENAI_API_KEY;
@@ -64,6 +63,9 @@ export class OpenAIProvider implements ImageProvider {
     let lastError: unknown;
 
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      // 重試前的等待期間可能已經到期，不要再送出一次付費呼叫
+      if (input.signal.aborted) throw new AppError('ERR_WORKER_TIMEOUT');
+
       try {
         const form = new FormData();
         form.append('model', MODEL);
@@ -83,19 +85,12 @@ export class OpenAIProvider implements ImageProvider {
           form.append('image[]', toBlob(img), `${label}.${extFromMime(img.mime)}`);
         }
 
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-        let res: Response;
-        try {
-          res = await fetch(API_URL, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${apiKey}` },
-            body: form,
-            signal: ctrl.signal,
-          });
-        } finally {
-          clearTimeout(timer);
-        }
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiKey}` },
+          body: form,
+          signal: input.signal,
+        });
 
         const json = (await res.json()) as OpenAIImageResponse;
 
@@ -116,7 +111,7 @@ export class OpenAIProvider implements ImageProvider {
         if (item.b64_json) {
           base64 = item.b64_json;
         } else if (item.url) {
-          const r = await fetch(item.url);
+          const r = await fetch(item.url, { signal: input.signal });
           if (!r.ok) throw new Error(`download result failed: ${r.status}`);
           mime = r.headers.get('content-type')?.split(';')[0] || 'image/png';
           base64 = Buffer.from(await r.arrayBuffer()).toString('base64');
@@ -127,6 +122,7 @@ export class OpenAIProvider implements ImageProvider {
         return { base64, mime, tokens: json.usage?.total_tokens ?? 0 };
       } catch (error) {
         if (error instanceof AppError) throw error;
+        if (input.signal.aborted) throw new AppError('ERR_WORKER_TIMEOUT');
         lastError = error;
         if (attempt < MAX_RETRIES && isRetryable(error)) {
           await sleep(BASE_DELAY_MS * Math.pow(2, attempt));
