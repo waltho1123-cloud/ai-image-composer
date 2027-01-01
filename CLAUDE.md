@@ -32,7 +32,7 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 1. `POST /api/v1/jobs` 驗證輸入與每日額度，把三張圖轉成 base64 直接存進 `Job`，狀態 `QUEUED`，同一個 transaction 內把 `QuotaLog` 加一。任務失敗不退額度。
 2. `src/instrumentation.ts` 在 Next.js server 啟動時，於同一個 process 內啟動 `services/worker.ts` 和 `services/cleanup.ts`，沒有獨立的 worker process。
 3. worker 每 2 秒用 `FOR UPDATE SKIP LOCKED` 領最多 3 個任務並行處理，整批做完才領下一批，所以一個慢任務會擋住後面的。
-4. 前端 `ProgressBar` 用 SSE 連 `/jobs/[id]/stream`（伺服器端每 1.5 秒查一次資料庫），完成後 `ResultViewer` 再向 `/jobs/[id]/result` 取 base64。
+4. 前端 `ProgressBar` 用 SSE 連 `/jobs/[id]/stream`（伺服器端每 1.5 秒查一次資料庫），完成後 `ResultViewer` 再向 `/jobs/[id]/result` 取 base64。串流不自己計時：排隊再久都不算失敗，處理逾時等 worker 標成 `FAILED`，只有超過 `expiresAt` 才放棄等待。
 5. `expiresAt` 是建立後 1 小時。cleanup 每 10 分鐘清空過期任務的輸入與輸出 base64，但保留該列；歷史紀錄列出 7 天，因此已完成的任務仍可能回 `ERR_GONE`（410）。
 
 `npm run dev` 也會領任務並呼叫真的付費 API，不要把本機的 `DATABASE_URL` 指向正式資料庫。
@@ -49,7 +49,7 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 
 - **輸出選項（尺寸／品質／格式）**：`providers/types.ts`、`api/v1/jobs/route.ts` 的 `ALLOWED_*`（不在清單內會靜默退回預設值）、`worker.ts` 的型別轉換、`page.tsx` 的 state 與選單。
 - **每日額度 20 次**：`api/v1/jobs/route.ts` 的 `DAILY_QUOTA` 和 `api/v1/quota/route.ts` 的 `DAILY_LIMIT`。日期以 server process 的時區切換。
-- **5 分鐘逾時**：`worker.ts`、`cleanup.ts`、`stream/route.ts`、`providers/kie.ts` 各有一份。worker 用 `signal` 把整個任務（含重試）的期限傳給 provider，只有 openai 會遵守；kie 和 gemini 忽略它，換用前要補上。寫入最終狀態（`finishJob()` 和兩份 `timeoutStaleJobs()`）一律帶 `status: 'PROCESSING'` 條件，逾時後才到的結果會被丟棄；不要改成不帶條件的 `job.update`。
+- **5 分鐘逾時**：`worker.ts`、`cleanup.ts`（從開始處理時起算）、`providers/kie.ts`（從開始輪詢時起算）各有一份。worker 用 `signal` 把整個任務（含重試）的期限傳給 provider，只有 openai 會遵守；kie 和 gemini 忽略它，換用前要補上。寫入最終狀態（`finishJob()` 和兩份 `timeoutStaleJobs()`）一律帶 `status: 'PROCESSING'` 條件，逾時後才到的結果會被丟棄；不要改成不帶條件的 `job.update`。
 - **上傳限制（單張 10MB、指令 1000 字）**：`src/lib/validation.ts` 和前端的 `ImageUpload`、`PromptInput`、`page.tsx`。
 
 ## 其他注意事項

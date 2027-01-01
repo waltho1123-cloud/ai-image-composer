@@ -46,6 +46,8 @@ export default function ProgressBar({ jobId, onComplete, onError }: ProgressBarP
   useEffect(() => {
     if (!jobId) return;
 
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
     // connect 只在這個 effect 用到，宣告在 effect 內：函式宣告可以在內部遞迴呼叫自己（重連），
     // 也不會有 useCallback 的 const 在初始化前就被自己參照的問題。
     function connect(id: string) {
@@ -57,6 +59,8 @@ export default function ProgressBar({ jobId, onComplete, onError }: ProgressBarP
       eventSourceRef.current = es;
 
       es.addEventListener('status', (e: MessageEvent) => {
+        // 收到狀態代表連線正常，重連次數歸零。排隊可能很久，不能把整段等待中的斷線都累加起來
+        retryCountRef.current = 0;
         try {
           const data = JSON.parse(e.data);
           // 後端送的是資料庫的大寫狀態（QUEUED／PROCESSING），這個元件用小寫
@@ -109,7 +113,7 @@ export default function ProgressBar({ jobId, onComplete, onError }: ProgressBarP
         es.close();
         if (retryCountRef.current < MAX_RETRIES) {
           retryCountRef.current += 1;
-          setTimeout(() => connect(id), 2000 * retryCountRef.current);
+          retryTimer = setTimeout(() => connect(id), 2000 * retryCountRef.current);
         } else {
           setStatus('failed');
           const msg = '連線中斷，請重新整理頁面後再試';
@@ -123,6 +127,7 @@ export default function ProgressBar({ jobId, onComplete, onError }: ProgressBarP
     connect(jobId);
 
     return () => {
+      clearTimeout(retryTimer);
       eventSourceRef.current?.close();
     };
   }, [jobId, onComplete, onError]);
