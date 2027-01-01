@@ -3,6 +3,8 @@ export type ErrorCode =
   | 'ERR_FILE_TOO_LARGE'
   | 'ERR_PROMPT_TOO_LONG'
   | 'ERR_UNAUTHORIZED'
+  | 'ERR_REGISTRATION_CLOSED'
+  | 'ERR_INVALID_INVITE'
   | 'ERR_QUOTA_EXCEEDED'
   | 'ERR_RATE_LIMITED'
   | 'ERR_NOT_FOUND'
@@ -36,6 +38,14 @@ const ERROR_MAP: Record<ErrorCode, ErrorDef> = {
   ERR_UNAUTHORIZED: {
     status: 401,
     message: '請先登入',
+  },
+  ERR_REGISTRATION_CLOSED: {
+    status: 403,
+    message: '目前未開放註冊，需要帳號請聯絡管理員',
+  },
+  ERR_INVALID_INVITE: {
+    status: 403,
+    message: '邀請碼無效',
   },
   ERR_QUOTA_EXCEEDED: {
     status: 429,

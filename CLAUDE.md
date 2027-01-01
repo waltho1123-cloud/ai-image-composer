@@ -21,7 +21,7 @@ npx prisma migrate dev --name <name> && npx prisma generate
 
 沒有測試框架，也沒有測試檔；驗證靠 lint、型別檢查、build 和實際操作。
 
-環境變數：`DATABASE_URL`、`SESSION_SECRET`（至少 32 字元，否則登入會丟錯）、`OPENAI_API_KEY`。`KIE_API_KEY`、`GEMINI_API_KEY` 只有換 provider 時才用到。
+環境變數：`DATABASE_URL`、`SESSION_SECRET`（至少 32 字元，否則登入會丟錯）、`OPENAI_API_KEY`。`KIE_API_KEY`、`GEMINI_API_KEY` 只有換 provider 時才用到。`SIGNUP_INVITE_CODE`（至少 16 字元）是註冊邀請碼，沒設定或太短就完全關閉註冊，這是刻意的預設值。
 
 Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generated/prisma/client` 匯入，不是 `@prisma/client`。
 
