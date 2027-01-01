@@ -4,11 +4,25 @@ import { prisma } from '@/lib/prisma';
 import { createSession } from '@/lib/auth';
 import { errorResponse } from '@/lib/errors';
 import type { ErrorCode } from '@/lib/errors';
+import { isRegistrationOpen, isValidInviteCode } from '@/lib/registration';
 
 export async function POST(request: NextRequest) {
   try {
+    if (!isRegistrationOpen()) {
+      return errorResponse('ERR_REGISTRATION_CLOSED');
+    }
+
     const body = await request.json();
-    const { email, password } = body as { email?: string; password?: string };
+    const { email, password, inviteCode } = body as {
+      email?: string;
+      password?: string;
+      inviteCode?: unknown;
+    };
+
+    // 先驗邀請碼再查資料庫，沒有邀請碼的人無法用這支 API 探測哪些 email 已註冊
+    if (!isValidInviteCode(inviteCode)) {
+      return errorResponse('ERR_INVALID_INVITE');
+    }
 
     if (!email || !password) {
       return Response.json(
