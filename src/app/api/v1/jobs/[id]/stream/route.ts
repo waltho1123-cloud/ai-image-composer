@@ -77,8 +77,8 @@ export async function GET(
             return;
           }
 
-          // 還在排隊或處理中。這裡不自己計時：排隊多久都不算失敗，處理逾時由 worker 標成 FAILED。
-          // 只有超過 expiresAt 才放棄等待，因為之後就算做完，/result 也只會回 ERR_GONE。
+          // 還在排隊或處理中。這裡不自己計時：排隊太久和處理逾時都由 worker 標成 FAILED。
+          // 只有 worker 沒標、又超過 expiresAt 時才在這裡放棄等待，因為之後就算做完，/result 也只會回 ERR_GONE。
           if (new Date() > job.expiresAt) {
             send('error', {
               status: 'FAILED',

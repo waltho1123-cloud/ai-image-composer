@@ -16,6 +16,8 @@ const provider = new OpenAIProvider();
  * Claim one QUEUED job using SELECT ... FOR UPDATE SKIP LOCKED,
  * atomically set status to PROCESSING.
  * startedAt 是不帶時區的欄位，Prisma 以 UTC 讀寫，所以要轉成 UTC 再寫入，不能直接用 NOW()。
+ * 離 expiresAt 不到 TIMEOUT_MS 的任務不領：可能來不及做完，過期後 /result 一律回 ERR_GONE，
+ * 只會白花一次付費呼叫。這些任務由 expireQueuedJobs() 標成 FAILED。
  */
 async function claimJob(): Promise<Job | null> {
   const rows = await prisma.$queryRawUnsafe<Job[]>(`
@@ -24,6 +26,7 @@ async function claimJob(): Promise<Job | null> {
     WHERE id = (
       SELECT id FROM "Job"
       WHERE status = 'QUEUED'
+        AND "expiresAt" > (NOW() AT TIME ZONE 'UTC') + INTERVAL '${TIMEOUT_MS} milliseconds'
       ORDER BY "createdAt" ASC
       FOR UPDATE SKIP LOCKED
       LIMIT 1
@@ -158,6 +161,31 @@ async function timeoutStaleJobs(): Promise<void> {
   }
 }
 
+/**
+ * 把排隊太久、claimJob() 不會再領的任務標成 FAILED，否則會一直停在「排隊中」。
+ */
+async function expireQueuedJobs(): Promise<void> {
+  try {
+    const { count } = await prisma.job.updateMany({
+      where: {
+        status: 'QUEUED',
+        expiresAt: { lte: new Date(Date.now() + TIMEOUT_MS) },
+      },
+      data: {
+        status: 'FAILED',
+        errorCode: 'ERR_GONE',
+        errorMessage: '等候過久，任務已過期，請重新生成',
+        completedAt: new Date(),
+      },
+    });
+    if (count > 0) {
+      console.warn(`[Worker] Expired ${count} queued jobs without processing`);
+    }
+  } catch (error) {
+    console.error('[Worker] Expire check error:', error);
+  }
+}
+
 export function startWorker(): void {
   if (intervalId) return;
   console.log('[Worker] Starting worker (poll every 2s, concurrency 3)');
@@ -165,6 +193,7 @@ export function startWorker(): void {
   intervalId = setInterval(async () => {
     await tick();
     await timeoutStaleJobs();
+    await expireQueuedJobs();
   }, POLL_INTERVAL_MS);
 }
 
