@@ -41,6 +41,8 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 
 **驗證**：沒有 middleware／proxy。每支 API route 自己呼叫 `getSession()`（HMAC 簽章 cookie，`src/lib/auth.ts`），新增 route 要記得加。查別人的任務回 `ERR_NOT_FOUND`，不回 403。沒有 `/me` 端點，首頁靠 `/quota` 和 `/jobs` 是否都成功來判斷登入狀態。
 
+**登入次數限制**：`src/lib/login-limiter.ts`，15 分鐘內同一帳號＋IP 失敗 5 次、同一帳號 20 次、同一 IP 30 次就回 429。計數在記憶體，只適用單一 process，重新部署會歸零。次數要在驗密碼之前先算，登入成功或資料庫出錯才退回，否則並行請求會繞過；退到 0 的計數要刪掉，否則大量送出會把別的計數擠掉。來源 IP 只能取 `X-Forwarded-For` 最右段（反向代理加的），是內網位址或無法解析時只剩同一帳號 20 次這道限制；前面若再加一層 CDN 或代理，這裡要跟著改。
+
 **錯誤**：共用代碼與中文訊息在 `src/lib/errors.ts`（少數如 `ERR_INVALID_INPUT` 直接寫在 route 內）。provider 把失敗包成 `AppError`，worker 把 `code` 寫進 `Job.errorCode`；沒有 `code` 的例外（例如缺 API key）記為 `ERR_INTERNAL`。`ERR_GEMINI_*` 是歷史命名，三個 provider 共用。
 
 ## 改動時要一起改的地方
