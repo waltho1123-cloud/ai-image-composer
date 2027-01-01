@@ -59,7 +59,10 @@ export default function ProgressBar({ jobId, onComplete, onError }: ProgressBarP
       es.addEventListener('status', (e: MessageEvent) => {
         try {
           const data = JSON.parse(e.data);
-          setStatus(data.status);
+          // 後端送的是資料庫的大寫狀態（QUEUED／PROCESSING），這個元件用小寫
+          if (typeof data.status === 'string') {
+            setStatus(data.status.toLowerCase() as JobStatus);
+          }
           if (typeof data.progress === 'number') {
             setProgress(data.progress);
           }
@@ -89,10 +92,13 @@ export default function ProgressBar({ jobId, onComplete, onError }: ProgressBarP
         if (msgEvent.data) {
           try {
             const data = JSON.parse(msgEvent.data);
+            // ERR_INTERNAL 的 errorMessage 是原始例外訊息，不顯示給使用者
+            const msg =
+              (data.errorCode !== 'ERR_INTERNAL' && data.errorMessage) || '處理過程中發生錯誤';
             setStatus('failed');
-            setErrorMsg(data.message || '處理過程中發生錯誤');
+            setErrorMsg(msg);
             es.close();
-            onError(data.message || '處理過程中發生錯誤');
+            onError(msg);
             return;
           } catch {
             // fall through to reconnect

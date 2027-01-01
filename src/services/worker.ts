@@ -15,11 +15,12 @@ const provider = new OpenAIProvider();
 /**
  * Claim one QUEUED job using SELECT ... FOR UPDATE SKIP LOCKED,
  * atomically set status to PROCESSING.
+ * startedAt 是不帶時區的欄位，Prisma 以 UTC 讀寫，所以要轉成 UTC 再寫入，不能直接用 NOW()。
  */
 async function claimJob(): Promise<Job | null> {
   const rows = await prisma.$queryRawUnsafe<Job[]>(`
     UPDATE "Job"
-    SET status = 'PROCESSING', "startedAt" = NOW()
+    SET status = 'PROCESSING', "startedAt" = NOW() AT TIME ZONE 'UTC'
     WHERE id = (
       SELECT id FROM "Job"
       WHERE status = 'QUEUED'
