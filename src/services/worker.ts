@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { failJobs } from '@/services/fail-jobs';
 import { OpenAIProvider } from '@/services/providers/openai';
 import type { Job, Prisma } from '@/generated/prisma/client';
 
@@ -37,18 +38,29 @@ async function claimJob(): Promise<Job | null> {
   return rows.length > 0 ? rows[0] : null;
 }
 
+type JobResult =
+  | ({ status: 'COMPLETED' } & Pick<
+      Prisma.JobUpdateManyMutationInput,
+      'outputBase64' | 'outputMime' | 'tokensUsed' | 'durationMs'
+    >)
+  | { status: 'FAILED'; errorCode: string; errorMessage: string; durationMs: number };
+
 /**
- * 寫入任務的最終結果，只在任務還是 PROCESSING 時生效。
+ * 寫入任務的最終結果，只在任務還是 PROCESSING 時生效。失敗會一併退回額度（見 failJobs）。
  * 已經被標成逾時的任務不能被晚到的結果改回 COMPLETED，也不能蓋掉逾時的錯誤原因。
  */
-async function finishJob(
-  id: string,
-  data: Prisma.JobUpdateManyMutationInput,
-): Promise<void> {
-  const { count } = await prisma.job.updateMany({
-    where: { id, status: 'PROCESSING' },
-    data: { ...data, completedAt: new Date() },
-  });
+async function finishJob(id: string, result: JobResult): Promise<void> {
+  const where = { id, status: 'PROCESSING' } as const;
+  let count: number;
+  if (result.status === 'FAILED') {
+    const { errorCode, errorMessage, durationMs } = result;
+    count = await failJobs(where, { errorCode, errorMessage, durationMs });
+  } else {
+    ({ count } = await prisma.job.updateMany({
+      where,
+      data: { ...result, completedAt: new Date() },
+    }));
+  }
   if (count === 0) {
     console.warn(`[Worker] Job ${id} is no longer PROCESSING, late result discarded`);
   }
@@ -144,18 +156,10 @@ async function tick(): Promise<void> {
 async function timeoutStaleJobs(): Promise<void> {
   try {
     const cutoff = new Date(Date.now() - TIMEOUT_MS);
-    await prisma.job.updateMany({
-      where: {
-        status: 'PROCESSING',
-        startedAt: { lt: cutoff },
-      },
-      data: {
-        status: 'FAILED',
-        errorCode: 'ERR_WORKER_TIMEOUT',
-        errorMessage: '處理逾時',
-        completedAt: new Date(),
-      },
-    });
+    await failJobs(
+      { status: 'PROCESSING', startedAt: { lt: cutoff } },
+      { errorCode: 'ERR_WORKER_TIMEOUT', errorMessage: '處理逾時' },
+    );
   } catch (error) {
     console.error('[Worker] Timeout check error:', error);
   }
@@ -166,18 +170,10 @@ async function timeoutStaleJobs(): Promise<void> {
  */
 async function expireQueuedJobs(): Promise<void> {
   try {
-    const { count } = await prisma.job.updateMany({
-      where: {
-        status: 'QUEUED',
-        expiresAt: { lte: new Date(Date.now() + TIMEOUT_MS) },
-      },
-      data: {
-        status: 'FAILED',
-        errorCode: 'ERR_GONE',
-        errorMessage: '等候過久，任務已過期，請重新生成',
-        completedAt: new Date(),
-      },
-    });
+    const count = await failJobs(
+      { status: 'QUEUED', expiresAt: { lte: new Date(Date.now() + TIMEOUT_MS) } },
+      { errorCode: 'ERR_GONE', errorMessage: '等候過久，任務已過期，請重新生成' },
+    );
     if (count > 0) {
       console.warn(`[Worker] Expired ${count} queued jobs without processing`);
     }

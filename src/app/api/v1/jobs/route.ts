@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
+import { quotaDate } from '@/lib/quota';
 import { validateImage, validatePrompt } from '@/lib/validation';
 import { errorResponse, AppError } from '@/lib/errors';
 import type { ErrorCode } from '@/lib/errors';
@@ -57,8 +58,8 @@ export async function POST(request: NextRequest) {
     validatePrompt(prompt);
 
     // Check daily quota (read-only check first)
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const now = new Date();
+    const today = quotaDate(now);
 
     const existingQuota = await prisma.quotaLog.findUnique({
       where: {
@@ -100,6 +101,7 @@ export async function POST(request: NextRequest) {
           outputQuality,
           outputFormat,
           status: 'QUEUED',
+          createdAt: now, // 和扣額度用同一個時間點，失敗退額度時才會退到同一天
           expiresAt,
         },
       }),
