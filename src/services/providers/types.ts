@@ -15,6 +15,8 @@ export interface GenerateInput {
   size?: OutputSize;
   quality?: OutputQuality;
   format?: OutputFormat;
+  /** 任務的處理期限。到期後 provider 要停止呼叫與重試（目前只有 openai 有實作）。 */
+  signal: AbortSignal;
 }
 
 export interface GenerateOutput {
