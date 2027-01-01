@@ -1,1 +1,58 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 @AGENTS.md
+
+虛擬試穿 web 應用：使用者上傳模特照、上衣、下身三張圖加一段指令，背景 worker 呼叫影像模型產生一張合成圖。Next.js App Router＋Prisma 7＋PostgreSQL，介面文字一律繁體中文。`README.md` 是 create-next-app 的預設內容，沒有專案資訊。
+
+## 指令
+
+```bash
+npm ci                          # lockfile 有更新就重跑；postinstall 會執行 prisma generate
+npm run dev                     # 需要 .env 和 PostgreSQL；會一併啟動背景 worker（見下）
+npm run lint                    # 單一檔案：npx eslint src/services/worker.ts
+npx tsc --noEmit                # 型別檢查
+npm run build                   # prisma generate && next build
+
+# 改 prisma/schema.prisma 之後
+npx prisma migrate dev --name <name> && npx prisma generate
+```
+
+沒有測試框架，也沒有測試檔；驗證靠 lint、型別檢查、build 和實際操作。
+
+環境變數：`DATABASE_URL`、`SESSION_SECRET`（至少 32 字元，否則登入會丟錯）、`OPENAI_API_KEY`。`KIE_API_KEY`、`GEMINI_API_KEY` 只有換 provider 時才用到。
+
+Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generated/prisma/client` 匯入，不是 `@prisma/client`。
+
+## 架構
+
+**任務流程**（資料庫就是佇列，沒有另外的 queue 服務）：
+
+1. `POST /api/v1/jobs` 驗證輸入與每日額度，把三張圖轉成 base64 直接存進 `Job`，狀態 `QUEUED`，同一個 transaction 內把 `QuotaLog` 加一。任務失敗不退額度。
+2. `src/instrumentation.ts` 在 Next.js server 啟動時，於同一個 process 內啟動 `services/worker.ts` 和 `services/cleanup.ts`，沒有獨立的 worker process。
+3. worker 每 2 秒用 `FOR UPDATE SKIP LOCKED` 領最多 3 個任務並行處理，整批做完才領下一批，所以一個慢任務會擋住後面的。
+4. 前端 `ProgressBar` 用 SSE 連 `/jobs/[id]/stream`（伺服器端每 1.5 秒查一次資料庫），完成後 `ResultViewer` 再向 `/jobs/[id]/result` 取 base64。
+5. `expiresAt` 是建立後 1 小時。cleanup 每 10 分鐘清空過期任務的輸入與輸出 base64，但保留該列；歷史紀錄列出 7 天，因此已完成的任務仍可能回 `ERR_GONE`（410）。
+
+`npm run dev` 也會領任務並呼叫真的付費 API，不要把本機的 `DATABASE_URL` 指向正式資料庫。
+
+**Provider**：`services/providers/` 有 openai、kie、gemini 三個 `ImageProvider` 實作，但 `worker.ts` 寫死使用 `OpenAIProvider`。`Job.modelProvider`／`modelName` 只是 schema 預設值，不影響實際呼叫；換 provider 要改 `worker.ts`，並用 migration 同步這兩個預設值。kie 和 gemini 會忽略尺寸、品質、格式選項。
+
+**驗證**：沒有 middleware／proxy。每支 API route 自己呼叫 `getSession()`（HMAC 簽章 cookie，`src/lib/auth.ts`），新增 route 要記得加。查別人的任務回 `ERR_NOT_FOUND`，不回 403。沒有 `/me` 端點，首頁靠 `/quota` 和 `/jobs` 是否都成功來判斷登入狀態。
+
+**錯誤**：共用代碼與中文訊息在 `src/lib/errors.ts`（少數如 `ERR_INVALID_INPUT` 直接寫在 route 內）。provider 把失敗包成 `AppError`，worker 把 `code` 寫進 `Job.errorCode`；沒有 `code` 的例外（例如缺 API key）記為 `ERR_INTERNAL`。`ERR_GEMINI_*` 是歷史命名，三個 provider 共用。
+
+## 改動時要一起改的地方
+
+- **輸出選項（尺寸／品質／格式）**：`providers/types.ts`、`api/v1/jobs/route.ts` 的 `ALLOWED_*`（不在清單內會靜默退回預設值）、`worker.ts` 的型別轉換、`page.tsx` 的 state 與選單。
+- **每日額度 20 次**：`api/v1/jobs/route.ts` 的 `DAILY_QUOTA` 和 `api/v1/quota/route.ts` 的 `DAILY_LIMIT`。日期以 server process 的時區切換。
+- **5 分鐘逾時**：`worker.ts`、`cleanup.ts`、`stream/route.ts`、`providers/openai.ts`、`providers/kie.ts` 各有一份。provider 的逾時是每次嘗試各算，遇到可重試錯誤最多試 3 次（openai 自己逾時不重試，kie 輪詢逾時會），總時間可能超過 5 分鐘；任務被標成 `FAILED` 後 provider 呼叫不會中止，晚到的結果會再把狀態改成 `COMPLETED`。
+- **上傳限制（單張 10MB、指令 1000 字）**：`src/lib/validation.ts` 和前端的 `ImageUpload`、`PromptInput`、`page.tsx`。
+
+## 其他注意事項
+
+- 查 `Job` 清單或詳情時一定要用 `select` 排除 `*Base64` 欄位，單列可達數十 MB。
+- raw SQL 寫時間要用 `NOW() AT TIME ZONE 'UTC'`，不能直接用 `NOW()`：欄位是不帶時區的 timestamp，Prisma 以 UTC 讀寫，資料庫時區不是 UTC 時（本機是 Asia/Taipei）會差好幾個小時。
+- `eslint-plugin-react-hooks` 7.1 禁止在 effect 本體同步 `setState`。現有元件的做法是在 render 階段比對前一個 prop 再重設 state，fetch 則在 effect 內 `await` 之後才 `setState`。
+- 部署用 `Dockerfile`＋`start.sh`（Zeabur）。`start.sh` 先跑 `prisma migrate deploy`，失敗時只印 `Migration skipped` 就繼續啟動，部署後要看 log 確認 migration 有套用。
