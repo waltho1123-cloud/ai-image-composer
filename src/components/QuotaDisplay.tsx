@@ -8,26 +8,36 @@ interface QuotaData {
   remaining: number;
 }
 
-export default function QuotaDisplay() {
+interface QuotaDisplayProps {
+  refreshKey: number; // 改變時重新抓額度
+}
+
+export default function QuotaDisplay({ refreshKey }: QuotaDisplayProps) {
   const [quota, setQuota] = useState<QuotaData | null>(null);
   const [loading, setLoading] = useState(true);
 
   // fetch 寫在 effect 內並先宣告再呼叫；await 之後才 setState（effect 本體不會同步 setState）
   useEffect(() => {
+    let ignore = false; // refreshKey 又變了或元件已卸載，舊回應就不採用
+
     async function fetchQuota() {
       try {
         const res = await fetch('/api/v1/quota', { credentials: 'include' });
         if (!res.ok) throw new Error('Failed to fetch quota');
         const data: QuotaData = await res.json();
-        setQuota(data);
+        if (!ignore) setQuota(data);
       } catch {
-        setQuota(null);
+        // 保留上一次的額度；第一次就失敗則維持 null，不顯示
       } finally {
-        setLoading(false);
+        if (!ignore) setLoading(false);
       }
     }
     fetchQuota();
-  }, []);
+
+    return () => {
+      ignore = true;
+    };
+  }, [refreshKey]);
 
   if (loading) {
     return (
