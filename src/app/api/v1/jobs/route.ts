@@ -154,7 +154,8 @@ export async function GET(request: NextRequest) {
     const limit = Math.min(50, Math.max(1, parseInt(searchParams.get('limit') ?? '20', 10) || 20));
     const skip = (page - 1) * limit;
 
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const now = new Date();
+    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
     const [jobs, total] = await Promise.all([
       prisma.job.findMany({
@@ -195,7 +196,16 @@ export async function GET(request: NextRequest) {
       }),
     ]);
 
-    return Response.json({ jobs, total, page, limit });
+    return Response.json({
+      // 由伺服器判斷還能不能看結果，和 /result 用同一個時鐘，不受使用者電腦時間影響
+      jobs: jobs.map((job) => ({
+        ...job,
+        canView: job.status === 'COMPLETED' && now <= job.expiresAt,
+      })),
+      total,
+      page,
+      limit,
+    });
   } catch (error) {
     console.error('[GET /api/v1/jobs] Error:', error);
     return errorResponse('ERR_INTERNAL' as ErrorCode);
