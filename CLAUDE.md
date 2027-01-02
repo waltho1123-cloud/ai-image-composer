@@ -39,7 +39,7 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 
 **Provider**：`services/providers/` 有 openai、kie、gemini 三個 `ImageProvider` 實作，但 `worker.ts` 寫死使用 `OpenAIProvider`。`Job.modelProvider`／`modelName` 只是 schema 預設值，不影響實際呼叫；換 provider 要改 `worker.ts`、換模型要改該 provider 的 `MODEL`，兩者都要用 migration 同步這兩個預設值。kie 和 gemini 會忽略尺寸、品質、格式選項。
 
-**驗證**：沒有 middleware／proxy。每支 API route 自己呼叫 `getSession()`（HMAC 簽章 cookie，`src/lib/auth.ts`），新增 route 要記得加。查別人的任務回 `ERR_NOT_FOUND`，不回 403。沒有 `/me` 端點，首頁靠 `/quota` 和 `/jobs` 是否都成功來判斷登入狀態。
+**驗證**：沒有 middleware／proxy。每支 API route 自己呼叫 `getSession()`（HMAC 簽章 cookie，`src/lib/auth.ts`），新增 route 要記得加。查別人的任務回 `ERR_NOT_FOUND`，不回 403。沒有 `/me` 端點，首頁靠 `/quota` 和 `/jobs` 是否都成功來判斷登入狀態。沒登入就能呼叫的 route 讀 JSON 要用 `lib/request-body.ts` 的 `readJsonBody()`（上限 10KB），不能直接用沒有上限的 `request.json()`。
 
 **登入次數限制**：`src/lib/login-limiter.ts`，15 分鐘內同一帳號＋IP 失敗 5 次、同一帳號 20 次、同一 IP 30 次就回 429。計數在記憶體，只適用單一 process，重新部署會歸零。次數要在驗密碼之前先算，登入成功或資料庫出錯才退回，否則並行請求會繞過；退到 0 的計數要刪掉，否則大量送出會把別的計數擠掉。來源 IP 只能取 `X-Forwarded-For` 最右段（反向代理加的），是內網位址或無法解析時只剩同一帳號 20 次這道限制；前面若再加一層 CDN 或代理，這裡要跟著改。
 
@@ -50,7 +50,8 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 - **輸出選項（尺寸／品質／格式）**：`providers/types.ts`、`api/v1/jobs/route.ts` 的 `ALLOWED_*`（不在清單內會靜默退回預設值）、`worker.ts` 的型別轉換、`page.tsx` 的 state 與選單。
 - **每日額度 20 次**：`api/v1/jobs/route.ts` 的 `DAILY_QUOTA` 和 `api/v1/quota/route.ts` 的 `DAILY_LIMIT`。在台灣午夜重置（和 server 時區無關），日期一律用 `lib/quota.ts` 的 `quotaDate()` 計算；扣和退的日期算法不同就會退錯天。
 - **5 分鐘逾時**：`worker.ts`、`cleanup.ts`（從開始處理時起算）、`providers/kie.ts`（從開始輪詢時起算）各有一份。worker 用 `signal` 把整個任務（含重試）的期限傳給 provider，只有 openai 會遵守；kie 和 gemini 忽略它，換用前要補上。寫入最終狀態（`finishJob()` 和兩份 `timeoutStaleJobs()`）一律帶 `status: 'PROCESSING'` 條件，逾時後才到的結果會被丟棄；不要改成不帶條件的 `job.update`。
-- **上傳限制（單張 10MB、指令 1000 字）**：`src/lib/validation.ts` 和前端的 `ImageUpload`、`PromptInput`、`page.tsx`。
+- **上傳限制（單張 10MB、指令 1000 字）**：`src/lib/validation.ts` 和前端的 `ImageUpload`、`PromptInput`、`page.tsx`。圖片格式以 `detectImageMime()` 判斷的內容為準，不要用 `file.type`；新增格式時這裡、`ALLOWED_MIMES` 和 `ImageUpload` 要一起改。
+- **密碼長度（8 字元到 72 bytes）**：只在設定新密碼時檢查（`validateNewPassword()`），登入不檢查，否則舊帳號的短密碼會不能登入。上限來自 bcrypt；改數字時 `errors.ts` 的 `ERR_PASSWORD_LENGTH` 訊息要一起改。
 
 ## 其他注意事項
 

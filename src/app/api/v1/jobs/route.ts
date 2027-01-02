@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
 import { quotaDate } from '@/lib/quota';
-import { validateImage, validatePrompt } from '@/lib/validation';
+import { detectImageMime, validateImage, validatePrompt } from '@/lib/validation';
 import { errorResponse, AppError } from '@/lib/errors';
 import type { ErrorCode } from '@/lib/errors';
 
@@ -75,15 +75,29 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_QUOTA_EXCEEDED' as ErrorCode);
     }
 
-    // Convert images to base64 in parallel
-    const [modelBuf, topBuf, bottomBuf] = await Promise.all([
-      modelImage.arrayBuffer(),
-      topImage.arrayBuffer(),
-      bottomImage.arrayBuffer(),
-    ]);
-    const modelImageBase64 = Buffer.from(modelBuf).toString('base64');
-    const topImageBase64 = Buffer.from(topBuf).toString('base64');
-    const bottomImageBase64 = Buffer.from(bottomBuf).toString('base64');
+    // 檢查實際內容再轉成 base64。格式以內容為準：這三種格式的副檔名互相取錯照樣能用，送給 AI 的格式也才會對
+    const images: { base64: string; mime: string }[] = [];
+    for (const [label, file] of [
+      ['模特全身照', modelImage],
+      ['上身衣服', topImage],
+      ['下身衣服', bottomImage],
+    ] as const) {
+      const data = Buffer.from(await file.arrayBuffer());
+      const mime = detectImageMime(data);
+      if (!mime) {
+        return Response.json(
+          {
+            error: {
+              code: 'ERR_INVALID_MIME',
+              message: `「${label}」不是有效的 JPG、PNG 或 WebP 圖片，請換一張`,
+            },
+          },
+          { status: 400 },
+        );
+      }
+      images.push({ base64: data.toString('base64'), mime });
+    }
+    const [model, top, bottom] = images;
 
     // 先扣額度再建任務，超過上限就整筆取消。一定要看扣完的次數，不能先查再扣：
     // 同一人同時送出時，upsert 會鎖住同一列排隊，每個請求看到的次數才是準的。
@@ -112,12 +126,12 @@ export async function POST(request: NextRequest) {
           data: {
             userId: session.userId,
             prompt: prompt.trim(),
-            modelImageBase64,
-            modelImageMime: modelImage.type,
-            topImageBase64,
-            topImageMime: topImage.type,
-            bottomImageBase64,
-            bottomImageMime: bottomImage.type,
+            modelImageBase64: model.base64,
+            modelImageMime: model.mime,
+            topImageBase64: top.base64,
+            topImageMime: top.mime,
+            bottomImageBase64: bottom.base64,
+            bottomImageMime: bottom.mime,
             outputSize,
             outputQuality,
             outputFormat,

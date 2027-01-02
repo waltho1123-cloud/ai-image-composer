@@ -2,14 +2,14 @@ import { NextRequest } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { createSession } from '@/lib/auth';
-import { errorResponse } from '@/lib/errors';
+import { AppError, errorResponse } from '@/lib/errors';
 import type { ErrorCode } from '@/lib/errors';
 import { beginLoginAttempt } from '@/lib/login-limiter';
+import { readJsonBody } from '@/lib/request-body';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { email, password } = body as { email?: unknown; password?: unknown };
+    const { email, password } = await readJsonBody(request);
 
     if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
       return Response.json(
@@ -57,6 +57,7 @@ export async function POST(request: NextRequest) {
 
     return Response.json({ userId: user.id, email: user.email });
   } catch (error) {
+    if (error instanceof AppError) return errorResponse(error.code);
     console.error('[login] Error:', error);
     return errorResponse('ERR_INTERNAL' as ErrorCode);
   }

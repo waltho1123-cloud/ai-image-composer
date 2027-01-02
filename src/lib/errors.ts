@@ -6,6 +6,8 @@ export type ErrorCode =
   | 'ERR_INVALID_CREDENTIALS'
   | 'ERR_REGISTRATION_CLOSED'
   | 'ERR_INVALID_INVITE'
+  | 'ERR_PASSWORD_LENGTH'
+  | 'ERR_PAYLOAD_TOO_LARGE'
   | 'ERR_QUOTA_EXCEEDED'
   | 'ERR_RATE_LIMITED'
   | 'ERR_NOT_FOUND'
@@ -51,6 +53,14 @@ const ERROR_MAP: Record<ErrorCode, ErrorDef> = {
   ERR_INVALID_INVITE: {
     status: 403,
     message: '邀請碼無效',
+  },
+  ERR_PASSWORD_LENGTH: {
+    status: 400,
+    message: '密碼至少 8 個字元，最多 72 個英數字元（中文最多 24 個字）',
+  },
+  ERR_PAYLOAD_TOO_LARGE: {
+    status: 413,
+    message: '送出的內容過大',
   },
   ERR_QUOTA_EXCEEDED: {
     status: 429,
