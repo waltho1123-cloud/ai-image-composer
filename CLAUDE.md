@@ -48,7 +48,7 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 ## 改動時要一起改的地方
 
 - **輸出選項（尺寸／品質／格式）**：`providers/types.ts`、`api/v1/jobs/route.ts` 的 `ALLOWED_*`（不在清單內會靜默退回預設值）、`worker.ts` 的型別轉換、`page.tsx` 的 state 與選單。
-- **每日額度 20 次**：`api/v1/jobs/route.ts` 的 `DAILY_QUOTA` 和 `api/v1/quota/route.ts` 的 `DAILY_LIMIT`。日期以 server process 的時區切換，一律用 `lib/quota.ts` 的 `quotaDate()` 計算；扣和退的日期算法不同就會退錯天。
+- **每日額度 20 次**：`api/v1/jobs/route.ts` 的 `DAILY_QUOTA` 和 `api/v1/quota/route.ts` 的 `DAILY_LIMIT`。在台灣午夜重置（和 server 時區無關），日期一律用 `lib/quota.ts` 的 `quotaDate()` 計算；扣和退的日期算法不同就會退錯天。
 - **5 分鐘逾時**：`worker.ts`、`cleanup.ts`（從開始處理時起算）、`providers/kie.ts`（從開始輪詢時起算）各有一份。worker 用 `signal` 把整個任務（含重試）的期限傳給 provider，只有 openai 會遵守；kie 和 gemini 忽略它，換用前要補上。寫入最終狀態（`finishJob()` 和兩份 `timeoutStaleJobs()`）一律帶 `status: 'PROCESSING'` 條件，逾時後才到的結果會被丟棄；不要改成不帶條件的 `job.update`。
 - **上傳限制（單張 10MB、指令 1000 字）**：`src/lib/validation.ts` 和前端的 `ImageUpload`、`PromptInput`、`page.tsx`。
 
