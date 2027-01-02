@@ -7,6 +7,7 @@ import { errorResponse, AppError } from '@/lib/errors';
 import type { ErrorCode } from '@/lib/errors';
 
 const DAILY_QUOTA = 20;
+const CREATE_JOB_TIMEOUT_MS = 15_000; // 預設 5 秒，大圖寫入加上同一人同時送出的排隊可能不夠
 
 // POST /api/v1/jobs -- Create a new job
 export async function POST(request: NextRequest) {
@@ -57,7 +58,7 @@ export async function POST(request: NextRequest) {
 
     validatePrompt(prompt);
 
-    // Check daily quota (read-only check first)
+    // 先擋掉已經用完的人，省下轉檔。這裡只是提早拒絕，真正的上限在下面的 transaction 內檢查
     const now = new Date();
     const today = quotaDate(now);
 
@@ -84,44 +85,51 @@ export async function POST(request: NextRequest) {
     const topImageBase64 = Buffer.from(topBuf).toString('base64');
     const bottomImageBase64 = Buffer.from(bottomBuf).toString('base64');
 
-    // Create Job record and increment quota atomically
+    // 先扣額度再建任務，超過上限就整筆取消。一定要看扣完的次數，不能先查再扣：
+    // 同一人同時送出時，upsert 會鎖住同一列排隊，每個請求看到的次數才是準的。
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour from now
-    const [job] = await prisma.$transaction([
-      prisma.job.create({
-        data: {
-          userId: session.userId,
-          prompt: prompt.trim(),
-          modelImageBase64,
-          modelImageMime: modelImage.type,
-          topImageBase64,
-          topImageMime: topImage.type,
-          bottomImageBase64,
-          bottomImageMime: bottomImage.type,
-          outputSize,
-          outputQuality,
-          outputFormat,
-          status: 'QUEUED',
-          createdAt: now, // 和扣額度用同一個時間點，失敗退額度時才會退到同一天
-          expiresAt,
-        },
-      }),
-      prisma.quotaLog.upsert({
-        where: {
-          userId_date: {
+    const job = await prisma.$transaction(
+      async (tx) => {
+        const { count } = await tx.quotaLog.upsert({
+          where: {
+            userId_date: {
+              userId: session.userId,
+              date: today,
+            },
+          },
+          create: {
             userId: session.userId,
             date: today,
+            count: 1,
           },
-        },
-        create: {
-          userId: session.userId,
-          date: today,
-          count: 1,
-        },
-        update: {
-          count: { increment: 1 },
-        },
-      }),
-    ]);
+          update: {
+            count: { increment: 1 },
+          },
+        });
+        if (count > DAILY_QUOTA) throw new AppError('ERR_QUOTA_EXCEEDED');
+
+        return tx.job.create({
+          data: {
+            userId: session.userId,
+            prompt: prompt.trim(),
+            modelImageBase64,
+            modelImageMime: modelImage.type,
+            topImageBase64,
+            topImageMime: topImage.type,
+            bottomImageBase64,
+            bottomImageMime: bottomImage.type,
+            outputSize,
+            outputQuality,
+            outputFormat,
+            status: 'QUEUED',
+            createdAt: now, // 和扣額度用同一個時間點，失敗退額度時才會退到同一天
+            expiresAt,
+          },
+          select: { id: true, status: true, createdAt: true }, // 不要把整包圖片再讀回來
+        });
+      },
+      { timeout: CREATE_JOB_TIMEOUT_MS },
+    );
 
     return Response.json(
       {
