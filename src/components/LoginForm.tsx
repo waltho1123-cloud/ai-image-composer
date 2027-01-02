@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { MIN_PASSWORD_LENGTH } from '@/lib/validation';
 
 type Tab = 'login' | 'register';
 
@@ -151,8 +152,8 @@ export default function LoginForm({ registrationOpen }: LoginFormProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                minLength={6}
-                placeholder={tab === 'register' ? '至少 6 個字元' : '請輸入密碼'}
+                minLength={tab === 'register' ? MIN_PASSWORD_LENGTH : undefined}
+                placeholder={tab === 'register' ? `至少 ${MIN_PASSWORD_LENGTH} 個字元` : '請輸入密碼'}
                 className="w-full rounded-lg border border-[#334155] bg-[#1e293b]/50 px-4 py-2.5 text-sm text-[#e2e8f0] placeholder-[#64748b] transition-all focus:border-[#6366f1] focus:outline-none focus:ring-2 focus:ring-[#6366f1]/20 hover:border-[#475569]"
               />
             </div>

@@ -2,9 +2,11 @@ import { NextRequest } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { createSession } from '@/lib/auth';
-import { errorResponse } from '@/lib/errors';
+import { AppError, errorResponse } from '@/lib/errors';
 import type { ErrorCode } from '@/lib/errors';
 import { isRegistrationOpen, isValidInviteCode } from '@/lib/registration';
+import { readJsonBody } from '@/lib/request-body';
+import { validateNewPassword } from '@/lib/validation';
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,24 +14,21 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_REGISTRATION_CLOSED');
     }
 
-    const body = await request.json();
-    const { email, password, inviteCode } = body as {
-      email?: string;
-      password?: string;
-      inviteCode?: unknown;
-    };
+    const { email, password, inviteCode } = await readJsonBody(request);
 
     // 先驗邀請碼再查資料庫，沒有邀請碼的人無法用這支 API 探測哪些 email 已註冊
     if (!isValidInviteCode(inviteCode)) {
       return errorResponse('ERR_INVALID_INVITE');
     }
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
       return Response.json(
         { error: { code: 'ERR_INVALID_INPUT', message: '請提供 email 和 password' } },
         { status: 400 },
       );
     }
+
+    validateNewPassword(password);
 
     // Check if email already exists
     const existing = await prisma.user.findUnique({ where: { email } });
@@ -54,6 +53,7 @@ export async function POST(request: NextRequest) {
       { status: 201 },
     );
   } catch (error) {
+    if (error instanceof AppError) return errorResponse(error.code);
     console.error('[register] Error:', error);
     return errorResponse('ERR_INTERNAL' as ErrorCode);
   }
