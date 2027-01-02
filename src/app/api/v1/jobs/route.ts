@@ -2,11 +2,13 @@ import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
 import { quotaDate } from '@/lib/quota';
+import { readFormData } from '@/lib/request-body';
 import { detectImageMime, validateImage, validatePrompt } from '@/lib/validation';
 import { errorResponse, AppError } from '@/lib/errors';
 import type { ErrorCode } from '@/lib/errors';
 
 const DAILY_QUOTA = 20;
+const MAX_REQUEST_BYTES = 31 * 1024 * 1024; // 三張圖合計上限 30MB，加上指令和表單格式的空間
 const CREATE_JOB_TIMEOUT_MS = 15_000; // 預設 5 秒，大圖寫入加上同一人同時送出的排隊可能不夠
 
 // POST /api/v1/jobs -- Create a new job
@@ -19,7 +21,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Parse multipart/form-data
-    const formData = await request.formData();
+    const formData = await readFormData(request, MAX_REQUEST_BYTES);
     const modelImage = formData.get('modelImage') as File | null;
     const topImage = formData.get('topImage') as File | null;
     const bottomImage = formData.get('bottomImage') as File | null;
