@@ -161,13 +161,20 @@ export default function ProgressBar({ jobId, onComplete, onError }: ProgressBarP
             {STATUS_LABELS[status] || status}
           </span>
         </div>
-        <span className="text-xs text-[#64748b]">{Math.round(progress)}%</span>
+        {/* 處理中的百分比是後端依時間估的，不是真實進度；排隊中沒有進度可言，不顯示 */}
+        {status !== 'queued' && (
+          <span className="text-xs text-[#64748b]">
+            {status === 'processing' && '預估 '}
+            {Math.round(progress)}%
+          </span>
+        )}
       </div>
 
       {/* Progress bar */}
       <div className="h-2 w-full overflow-hidden rounded-full bg-[#1e293b]">
         <div
-          className="h-full rounded-full transition-all duration-500 ease-out"
+          // 後端每 1.5 秒送一次進度，動畫時間設成一樣長，看起來才會連續前進
+          className="h-full rounded-full transition-all duration-[1500ms] ease-linear"
           style={{
             width: `${progress}%`,
             background: `linear-gradient(90deg, ${color}, ${color}cc)`,
