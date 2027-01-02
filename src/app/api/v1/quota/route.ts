@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
 import { errorResponse } from '@/lib/errors';
-import { quotaDate } from '@/lib/quota';
+import { DAILY_REFUND_LIMIT, quotaDate } from '@/lib/quota';
 import type { ErrorCode } from '@/lib/errors';
 
 const DAILY_LIMIT = 20;
@@ -29,6 +29,7 @@ export async function GET() {
       used,
       limit: DAILY_LIMIT,
       remaining: Math.max(0, DAILY_LIMIT - used),
+      refundsRemaining: Math.max(0, DAILY_REFUND_LIMIT - (quotaLog?.refundCount ?? 0)),
     });
   } catch (error) {
     console.error('[GET /api/v1/quota] Error:', error);
