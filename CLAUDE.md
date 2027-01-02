@@ -32,8 +32,8 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 1. `POST /api/v1/jobs` 驗證輸入與每日額度，把三張圖轉成 base64 直接存進 `Job`，狀態 `QUEUED`，同一個 transaction 內把 `QuotaLog` 加一。任務失敗會退回這一次，只有內容被擋（`ERR_GEMINI_BLOCKED`）不退；所以標成 `FAILED` 一律用 `services/fail-jobs.ts` 的 `failJobs()`，不要直接更新 `status`。
 2. `src/instrumentation.ts` 在 Next.js server 啟動時，於同一個 process 內啟動 `services/worker.ts` 和 `services/cleanup.ts`，沒有獨立的 worker process。
 3. worker 每 2 秒用 `FOR UPDATE SKIP LOCKED` 領最多 3 個任務並行處理，整批做完才領下一批，所以一個慢任務會擋住後面的。離 `expiresAt` 不到 5 分鐘的任務不領，直接標成 `FAILED`（`ERR_GONE`），因為來不及做完就看不到結果，只會白花付費呼叫；改領取條件時 `claimJob()` 和 `expireQueuedJobs()` 要一起改。
-4. 前端 `ProgressBar` 用 SSE 連 `/jobs/[id]/stream`（伺服器端每 1.5 秒查一次資料庫），完成後 `ResultViewer` 再向 `/jobs/[id]/result` 取 base64。處理中的百分比是串流依 `startedAt` 估的，AI 服務不回報真實進度。串流不自己計時：排隊太久和處理逾時都等 worker 標成 `FAILED`，只有超過 `expiresAt` 才自己放棄等待。首頁載入時會從 `/jobs` 清單接回最近一個 `QUEUED`／`PROCESSING` 的任務。額度和歷史紀錄靠 `page.tsx` 的 `refreshKey` 在送出和結束時重抓；歷史紀錄裡還有未結束的任務時，另外每 5 秒重抓一次。
-5. `expiresAt` 是建立後 1 小時。cleanup 每 10 分鐘清空過期任務的輸入與輸出 base64，但保留該列；歷史紀錄列出 7 天，因此已完成的任務仍可能回 `ERR_GONE`（410）。
+4. 前端 `ProgressBar` 用 SSE 連 `/jobs/[id]/stream`（伺服器端每 1.5 秒查一次資料庫），完成後 `ResultViewer` 再向 `/jobs/[id]/result` 取 base64。處理中的百分比是串流依 `startedAt` 估的，AI 服務不回報真實進度。串流不自己計時：排隊太久和處理逾時都等 worker 標成 `FAILED`，只有超過 `expiresAt` 才自己放棄等待。首頁載入時會從 `/jobs` 清單接回最近一個 `QUEUED`／`PROCESSING` 的任務。額度和歷史紀錄靠 `page.tsx` 的 `refreshKey` 在送出和結束時重抓；歷史紀錄裡還有未結束的任務時，另外每 5 秒重抓一次；全部結束但還有結果能看時每 1 分鐘重抓，過期後才會收起「查看」。
+5. `expiresAt` 是建立後 1 小時。cleanup 每 10 分鐘清空過期任務的輸入與輸出 base64，但保留該列；歷史紀錄列出 7 天，因此已完成的任務仍可能回 `ERR_GONE`（410）；清單的 `canView` 表示還能不能看，條件要和 `/result` 一致。
 
 `npm run dev` 也會領任務並呼叫真的付費 API，不要把本機的 `DATABASE_URL` 指向正式資料庫。
 
@@ -43,7 +43,7 @@ Prisma client 產生在 `src/generated/prisma`（不進 git），從 `@/generate
 
 **登入次數限制**：`src/lib/login-limiter.ts`，15 分鐘內同一帳號＋IP 失敗 5 次、同一帳號 20 次、同一 IP 30 次就回 429。計數在記憶體，只適用單一 process，重新部署會歸零。次數要在驗密碼之前先算，登入成功或資料庫出錯才退回，否則並行請求會繞過；退到 0 的計數要刪掉，否則大量送出會把別的計數擠掉。來源 IP 只能取 `X-Forwarded-For` 最右段（反向代理加的），是內網位址或無法解析時只剩同一帳號 20 次這道限制；前面若再加一層 CDN 或代理，這裡要跟著改。
 
-**錯誤**：共用代碼與中文訊息在 `src/lib/errors.ts`（少數如 `ERR_INVALID_INPUT` 直接寫在 route 內）。provider 把失敗包成 `AppError`，worker 把 `code` 寫進 `Job.errorCode`；沒有 `code` 的例外（例如缺 API key）記為 `ERR_INTERNAL`。`ERR_GEMINI_*` 是歷史命名，三個 provider 共用。
+**錯誤**：共用代碼與中文訊息在 `src/lib/errors.ts`（少數如 `ERR_INVALID_INPUT` 直接寫在 route 內）。provider 把失敗包成 `AppError`，worker 把 `code` 寫進 `Job.errorCode`；沒有 `code` 的例外（例如缺 API key）記為 `ERR_INTERNAL`。`Job.errorMessage` 可能是原始例外訊息，顯示給使用者前一律經過 `errors.ts` 的 `jobFailureMessage()`。`ERR_GEMINI_*` 是歷史命名，三個 provider 共用。
 
 ## 改動時要一起改的地方
 

@@ -98,6 +98,17 @@ const ERROR_MAP: Record<ErrorCode, ErrorDef> = {
   },
 };
 
+/**
+ * 任務失敗時給使用者看的原因，進度條和歷史紀錄共用。
+ * ERR_INTERNAL 和不在清單內的代碼（例如資料庫錯誤）存的是原始例外訊息，不能直接顯示。
+ */
+export function jobFailureMessage(errorCode?: string | null, errorMessage?: string | null): string {
+  if (!errorCode || errorCode === 'ERR_INTERNAL' || !Object.hasOwn(ERROR_MAP, errorCode)) {
+    return ERROR_MAP.ERR_INTERNAL.message;
+  }
+  return errorMessage || ERROR_MAP[errorCode as ErrorCode].message;
+}
+
 export class AppError extends Error {
   public readonly code: ErrorCode;
   public readonly status: number;

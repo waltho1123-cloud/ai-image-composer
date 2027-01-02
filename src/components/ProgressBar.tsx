@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { jobFailureMessage } from '@/lib/errors';
 
 interface ProgressBarProps {
   jobId: string | null;
@@ -96,9 +97,7 @@ export default function ProgressBar({ jobId, onComplete, onError }: ProgressBarP
         if (msgEvent.data) {
           try {
             const data = JSON.parse(msgEvent.data);
-            // ERR_INTERNAL 的 errorMessage 是原始例外訊息，不顯示給使用者
-            const msg =
-              (data.errorCode !== 'ERR_INTERNAL' && data.errorMessage) || '處理過程中發生錯誤';
+            const msg = jobFailureMessage(data.errorCode, data.errorMessage);
             setStatus('failed');
             setErrorMsg(msg);
             es.close();
