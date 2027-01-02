@@ -4,6 +4,18 @@ import { errorResponse } from '@/lib/errors';
 import type { ErrorCode } from '@/lib/errors';
 
 const POLL_INTERVAL_MS = 1500;
+const PROGRESS_MAX = 95; // 完成之前不會超過這個值
+const PROGRESS_SLOWDOWN_MS = 6000; // 越大前進得越慢；6 秒時約 48%，20 秒約 73%，2 分鐘約 90%
+
+/**
+ * 依開始處理到現在的時間估算百分比。AI 服務不回報真實進度，這只是讓使用者知道還在跑。
+ * 越後面越慢但不會停住，所以很久的任務也看得出來還在動。用 startedAt 算，重新整理後會接著走。
+ */
+function estimateProgress(startedAt: Date | null): number {
+  if (!startedAt) return 0; // 還在排隊
+  const elapsedMs = Math.max(0, Date.now() - startedAt.getTime());
+  return (PROGRESS_MAX * elapsedMs) / (elapsedMs + PROGRESS_SLOWDOWN_MS);
+}
 
 // GET /api/v1/jobs/[id]/stream -- SSE progress stream
 export async function GET(
@@ -45,6 +57,7 @@ export async function GET(
               errorCode: true,
               errorMessage: true,
               expiresAt: true,
+              startedAt: true,
             },
           });
 
@@ -89,7 +102,7 @@ export async function GET(
             return;
           }
 
-          send('status', { status: job.status });
+          send('status', { status: job.status, progress: estimateProgress(job.startedAt) });
 
           // Wait before next poll
           await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
