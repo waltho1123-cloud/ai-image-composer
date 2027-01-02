@@ -51,11 +51,12 @@ model Job {
 }
 
 model QuotaLog {
-  id     String   @id @default(cuid())
-  userId String
-  user   User     @relation(fields: [userId], references: [id])
-  date   DateTime @db.Date
-  count  Int      @default(0)
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  date        DateTime @db.Date
+  count       Int      @default(0)
+  refundCount Int      @default(0) // 當天因失敗退回的次數，上限見 lib/quota.ts
 
   @@unique([userId, date])
 }

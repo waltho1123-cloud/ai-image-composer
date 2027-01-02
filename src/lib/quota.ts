@@ -1,3 +1,9 @@
+/**
+ * 每人每天最多退回幾次失敗，超過後失敗也算用掉一次。
+ * 沒有上限的話，可以用一定會失敗的圖無限次呼叫付費 API。
+ */
+export const DAILY_REFUND_LIMIT = 10;
+
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000; // 台灣固定 UTC+8，沒有夏令時間
 
 /**

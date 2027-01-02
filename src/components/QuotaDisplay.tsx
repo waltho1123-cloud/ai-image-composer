@@ -6,6 +6,7 @@ interface QuotaData {
   used: number;
   limit: number;
   remaining: number;
+  refundsRemaining: number; // 今天失敗還能退回幾次
 }
 
 interface QuotaDisplayProps {
@@ -99,6 +100,9 @@ export default function QuotaDisplay({ refreshKey }: QuotaDisplayProps) {
         </span>
         {isExhausted && (
           <span className="text-[10px] text-[#ef4444]">配額已用完</span>
+        )}
+        {!isExhausted && quota.refundsRemaining <= 0 && (
+          <span className="text-[10px] text-[#f59e0b]">今天失敗次數過多，之後失敗也會扣次數</span>
         )}
       </div>
     </div>
